@@ -25,7 +25,7 @@ dev = [
   "pytest>=9.0.3,<10",   # 9.0.3 fixes PYSEC-2026-1845; 8.x is still affected
   "pytest-cov>=5,<8",
   "ruff>=0.5,<1",
-  "mypy>=1.10,<2",
+  "mypy>=1.10,<3",
   "pip-audit>=2.7,<3",
 ]
 api = ["fastapi>=0.111,<1", "uvicorn[standard]>=0.30,<1"]
