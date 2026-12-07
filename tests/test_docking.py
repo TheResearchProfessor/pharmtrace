@@ -113,8 +113,9 @@ def test_split_receptor_ligand_keeps_one_altloc(tmp_path):
     entry.write_text(
         "\n".join(
             [
-                pdb_line("HETATM", 1, "C1", altloc="A", resname="BEN", x=0.0, y=0.0, z=0.0),
-                pdb_line("HETATM", 2, "C1", altloc="B", resname="BEN", x=10.0, y=10.0, z=10.0),
+                pdb_line("ATOM", 1, "CA", resname="GLY", x=5.0, y=5.0, z=5.0, element="C"),
+                pdb_line("HETATM", 2, "C1", altloc="A", resname="BEN", x=0.0, y=0.0, z=0.0),
+                pdb_line("HETATM", 3, "C1", altloc="B", resname="BEN", x=10.0, y=10.0, z=10.0),
             ]
         )
         + "\n"
@@ -218,3 +219,161 @@ def test_importing_pharmtrace_does_not_need_the_docking_stack():
     assert "rdkit" not in str(redock.prepare.__code__.co_names), (
         "RDKit must be imported lazily inside functions, not at module scope"
     )
+
+
+# ---------------------------------------------------------------------------
+# fetch_pdb
+# ---------------------------------------------------------------------------
+
+
+def test_fetch_pdb_writes_inside_the_workdir_and_caches(tmp_path, monkeypatch):
+    import httpx
+
+    from pharmtrace.docking import redock as rd
+
+    calls = {"n": 0}
+    body = "ATOM      1  CA  GLY A   1       0.000   0.000   0.000  1.00  0.00           C\nEND\n"
+
+    def handler(request):
+        calls["n"] += 1
+        assert str(request.url).endswith("/3PTB.pdb"), "the normalised ID is requested"
+        return httpx.Response(200, text=body)
+
+    monkeypatch.setattr(
+        rd, "make_client", lambda *a, **k: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+
+    first = rd.fetch_pdb("3ptb", tmp_path)
+    assert first == tmp_path / "3PTB.pdb"
+    assert first.read_text() == body
+
+    second = rd.fetch_pdb("3PTB", tmp_path)
+    assert second == first
+    assert calls["n"] == 1, "a cached entry must not be downloaded again"
+    assert not list(tmp_path.glob("*.partial")), "no partial file may be left behind"
+
+
+def test_fetch_pdb_rejects_a_file_with_no_atom_records(tmp_path, monkeypatch):
+    """RCSB serves an HTML error page, or an mmCIF-only notice, with a 200."""
+    import httpx
+
+    from pharmtrace.docking import redock as rd
+    from pharmtrace.errors import UpstreamError
+
+    def handler(request):
+        return httpx.Response(200, text="<html>Not found</html>")
+
+    monkeypatch.setattr(
+        rd, "make_client", lambda *a, **k: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    with pytest.raises(UpstreamError, match="no ATOM or HETATM"):
+        rd.fetch_pdb("9ZZZ", tmp_path)
+    assert not (tmp_path / "9ZZZ.pdb").exists(), "a rejected download must not be cached"
+
+
+# ---------------------------------------------------------------------------
+# Vina output parsing
+# ---------------------------------------------------------------------------
+
+
+def test_the_top_pose_score_is_read_from_vina_output(tmp_path, monkeypatch):
+    import subprocess
+
+    from pharmtrace.docking import redock as rd
+
+    stdout = (
+        "mode |   affinity | dist from best mode\n"
+        "     | (kcal/mol) | rmsd l.b.| rmsd u.b.\n"
+        "-----+------------+----------+----------\n"
+        "   1       -5.912          0          0\n"
+        "   2       -5.104      1.832      2.401\n"
+    )
+
+    fake = tmp_path / "vina"
+    fake.write_text("#!/bin/sh\n")
+    fake.chmod(0o755)
+    for name in ("rec.pdbqt", "lig.pdbqt"):
+        (tmp_path / name).write_text("")
+
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(rd.subprocess, "run", fake_run)
+    out, score = rd.dock(str(fake), tmp_path, (0.0, 0.0, 0.0))
+    assert score == pytest.approx(-5.912)
+    assert out == tmp_path / "out.pdbqt"
+
+
+def test_a_nonzero_vina_exit_is_an_error_not_a_silent_none(tmp_path, monkeypatch):
+    import subprocess
+
+    from pharmtrace.docking import redock as rd
+
+    fake = tmp_path / "vina"
+    fake.write_text("#!/bin/sh\n")
+    fake.chmod(0o755)
+    for name in ("rec.pdbqt", "lig.pdbqt"):
+        (tmp_path / name).write_text("")
+
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="box is too small")
+
+    monkeypatch.setattr(rd.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError, match="box is too small"):
+        rd.dock(str(fake), tmp_path, (0.0, 0.0, 0.0))
+
+
+def test_a_vina_timeout_says_what_to_change(tmp_path, monkeypatch):
+    import subprocess
+
+    from pharmtrace.docking import redock as rd
+
+    fake = tmp_path / "vina"
+    fake.write_text("#!/bin/sh\n")
+    fake.chmod(0o755)
+    for name in ("rec.pdbqt", "lig.pdbqt"):
+        (tmp_path / name).write_text("")
+
+    def fake_run(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, 1)
+
+    monkeypatch.setattr(rd.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError, match="exhaustiveness"):
+        rd.dock(str(fake), tmp_path, (0.0, 0.0, 0.0), timeout_s=1)
+
+
+def test_the_search_box_is_centred_where_it_is_told_to_be(tmp_path, monkeypatch):
+    """A misplaced centre is silent: Vina happily docks into empty space."""
+    import subprocess
+
+    from pharmtrace.docking import redock as rd
+
+    fake = tmp_path / "vina"
+    fake.write_text("#!/bin/sh\n")
+    fake.chmod(0o755)
+    for name in ("rec.pdbqt", "lig.pdbqt"):
+        (tmp_path / name).write_text("")
+
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(rd.subprocess, "run", fake_run)
+    rd.dock(str(fake), tmp_path, (1.5, -2.5, 3.0), box=24.0, exhaustiveness=8, seed=7)
+
+    cmd = seen["cmd"]
+    pairs = dict(zip(cmd[1::2], cmd[2::2], strict=False))
+    assert pairs["--center_x"] == "1.5"
+    assert pairs["--center_y"] == "-2.5"
+    assert pairs["--center_z"] == "3.0"
+    assert pairs["--size_x"] == pairs["--size_y"] == pairs["--size_z"] == "24.0"
+    assert pairs["--exhaustiveness"] == "8"
+    assert pairs["--seed"] == "7", "an unrecorded seed makes the run unreproducible"
+
+
+def test_vina_version_returns_none_when_the_binary_is_absent():
+    from pharmtrace.docking import redock as rd
+
+    assert rd.vina_version("definitely-not-a-real-binary-98765") is None

@@ -1,6 +1,7 @@
 import httpx
 import pytest
 
+from pharmtrace.errors import UpstreamError
 from pharmtrace.tools import pdb, pubchem, pubmed, uniprot
 
 
@@ -176,12 +177,38 @@ def test_pdb_search_offline():
     assert result.data[0]["pdb_id"] == "1ABC"
 
 
-def test_external_http_error_is_not_silently_hidden():
+def test_external_http_error_is_not_silently_hidden(no_backoff):
+    """A persistent upstream failure raises, it never returns an empty result.
+
+    The exception type is PharmTrace's own: an httpx error escaping into calling
+    code forced every adapter into a blanket `except Exception`, which could not
+    tell "service down" from "bad argument".
+    """
+    calls = {"n": 0}
+
     def handler(request):
+        calls["n"] += 1
         return httpx.Response(503, text="temporarily unavailable")
 
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(UpstreamError) as caught:
         pubchem.compound_lookup("icariin", client=client_for(handler))
+
+    assert caught.value.status_code in (503, None)
+    assert calls["n"] > 1, "a 503 must be retried before giving up"
+
+
+def test_client_error_is_not_retried(no_backoff):
+    """A 400 is the caller's fault; retrying it only wastes the rate limit."""
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        return httpx.Response(400, text="bad request")
+
+    with pytest.raises(UpstreamError):
+        uniprot.search("gene:(((", client=client_for(handler))
+
+    assert calls["n"] == 1
 
 
 def test_pubmed_empty_result_is_explicit():

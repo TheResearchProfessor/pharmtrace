@@ -1,7 +1,8 @@
 import httpx
 
-from pharmtrace.clients.http import make_client
+from pharmtrace.clients.http import make_client, request_json
 from pharmtrace.contracts import SearchInput, ToolResult
+from pharmtrace.errors import NotFoundError
 
 SEARCH_URL = "https://search.rcsb.org/rcsbsearch/v2/query"
 
@@ -22,10 +23,23 @@ def search(query: str, limit: int = 10, client: httpx.Client | None = None) -> T
             "sort": [{"sort_by": "score", "direction": "desc"}],
         },
     }
+    not_found = False
+    payload: dict = {}
     try:
-        response = http.post(SEARCH_URL, json=body)
-        response.raise_for_status()
-        payload = response.json()
+        try:
+            payload = request_json(
+                http,
+                "POST",
+                SEARCH_URL,
+                source="RCSB PDB Search API",
+                json_body=body,
+                # The RCSB search service answers 204 No Content, and in some
+                # deployments 404, for a query that simply matched nothing. That
+                # is an empty result set, not an error.
+                not_found_statuses=(204, 404),
+            )
+        except NotFoundError:
+            not_found = True
     finally:
         if owned:
             http.close()
@@ -42,7 +56,11 @@ def search(query: str, limit: int = 10, client: httpx.Client | None = None) -> T
         )
     warnings = []
     if not records:
-        warnings.append("No PDB entries returned. Review search terms and biological context.")
+        warnings.append(
+            "No PDB entries matched this query. Review search terms and biological context."
+            if not_found
+            else "No PDB entries returned. Review search terms and biological context."
+        )
     warnings.append(
         "Search results are not structure-quality assessments. Inspect species, "
         "construct, mutations, resolution, ligands and biological assembly."

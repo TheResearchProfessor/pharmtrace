@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pharmtrace"
-version = "0.1.0"
+version = "0.2.0"
 description = "LLM-independent, reproducible scientific tools and portable agent skills for pharmaceutical research."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,15 +17,25 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.5", "mypy>=1.10"]
-api = ["fastapi>=0.111", "uvicorn[standard]>=0.30"]
-mcp = ["mcp>=1.0"]
+# Upper bounds exist so a major release cannot land silently -- that is how the
+# mcp 2.x break reached 0.1.0. They are deliberately loose enough not to block a
+# security fix: pinning `pytest<9` held the suite on 8.4.2, which carries
+# PYSEC-2026-1845, fixed in 9.0.3. A cap that blocks a patch is worse than no cap.
+dev = [
+  "pytest>=9.0.3,<10",   # 9.0.3 fixes PYSEC-2026-1845; 8.x is still affected
+  "pytest-cov>=5,<8",
+  "ruff>=0.5,<1",
+  "mypy>=1.10,<2",
+  "pip-audit>=2.7,<3",
+]
+api = ["fastapi>=0.111,<1", "uvicorn[standard]>=0.30,<1"]
+mcp = ["mcp>=1.0,<3"]
 # Redocking validation. Open Babel and the AutoDock Vina binary are NOT pip
 # packages on every platform and must be installed separately (see README).
-docking = ["rdkit>=2024.3", "meeko>=0.5", "spyrmsd>=0.6", "numpy>=1.26"]
+docking = ["rdkit>=2024.3", "meeko>=0.5,<1", "spyrmsd>=0.6,<1", "numpy>=1.26,<3"]
 all = [
-  "fastapi>=0.111", "uvicorn[standard]>=0.30", "mcp>=1.0",
-  "rdkit>=2024.3", "meeko>=0.5", "spyrmsd>=0.6", "numpy>=1.26",
+  "fastapi>=0.111,<1", "uvicorn[standard]>=0.30,<1", "mcp>=1.0,<3",
+  "rdkit>=2024.3", "meeko>=0.5,<1", "spyrmsd>=0.6,<1", "numpy>=1.26,<3",
 ]
 
 [project.scripts]
@@ -34,14 +44,66 @@ pharmtrace = "pharmtrace.cli:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/pharmtrace"]
 
+[project.urls]
+Homepage = "https://github.com/TheResearchProfessor/pharmtrace"
+Repository = "https://github.com/TheResearchProfessor/pharmtrace"
+Issues = "https://github.com/TheResearchProfessor/pharmtrace/issues"
+Changelog = "https://github.com/TheResearchProfessor/pharmtrace/blob/main/CHANGELOG.md"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
-addopts = "-q"
+pythonpath = [".", "src"]
+# -ra shows why anything was skipped or xfailed, so a quietly skipped test
+# cannot be mistaken for a passing one.
+addopts = "-q -ra --strict-markers --strict-config"
+filterwarnings = ["error"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP"]
+select = ["E", "F", "I", "B", "UP", "S", "C4", "SIM", "RET", "PTH", "A"]
+ignore = [
+  # subprocess use is intrinsic to driving AutoDock Vina; the call sites are
+  # built from a fixed argv with no shell and are reviewed individually.
+  "S603",
+  "S607",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests assert on hostile inputs and use asserts by design.
+"tests/*" = ["S101", "S105", "S106", "S108", "SIM117"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src/pharmtrace"]
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_return_any = true
+no_implicit_optional = true
+strict_equality = true
+check_untyped_defs = true
+disallow_untyped_defs = false
+
+[[tool.mypy.overrides]]
+# Optional extras. CI installs them in the type-check job so they are really
+# checked; locally, a developer without the extras still gets a clean run.
+# The heavy docking stack (rdkit, meeko, openbabel, spyrmsd) is imported
+# dynamically inside functions via `_require`, so mypy never sees those modules
+# and needs no override for them.
+module = ["fastapi.*", "mcp.*"]
+ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["src/pharmtrace"]
+branch = true
+
+[tool.coverage.report]
+exclude_also = [
+  "if TYPE_CHECKING:",
+  "raise NotImplementedError",
+  "if __name__ == .__main__.:",
+  "@(abc\\.)?abstractmethod",
+]

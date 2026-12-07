@@ -2,8 +2,9 @@ from urllib.parse import quote
 
 import httpx
 
-from pharmtrace.clients.http import make_client
+from pharmtrace.clients.http import make_client, request_json
 from pharmtrace.contracts import NameLookupInput, ToolResult
+from pharmtrace.errors import NotFoundError
 
 BASE = "https://pubchem.ncbi.nlm.nih.gov/rest/pug"
 
@@ -35,6 +36,25 @@ LEGACY_ALIASES = {
 }
 
 
+#: Properties PUG REST returns as JSON strings even though they are numbers.
+#: `MolecularWeight` arrives as "180.16". Left as a string it silently poisons
+#: any arithmetic downstream -- sorting by mass orders lexically, so 9 g/mol
+#: sorts above 180 g/mol -- so it is coerced here and the failure to coerce is
+#: reported rather than hidden.
+NUMERIC_PROPERTIES = ("MolecularWeight",)
+
+
+def _coerce_float(value: object) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        return float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
 def _value(item: dict, key: str):
     """Read a property, falling back to any retired name that maps to it."""
     if key in item:
@@ -51,10 +71,16 @@ def compound_lookup(name: str, client: httpx.Client | None = None) -> ToolResult
     http = client or make_client()
     properties = ",".join(REQUESTED_PROPERTIES)
     url = f"{BASE}/compound/name/{quote(request.name, safe='')}/property/{properties}/JSON"
+    not_found = False
+    payload: dict = {}
     try:
-        response = http.get(url)
-        response.raise_for_status()
-        payload = response.json()
+        try:
+            payload = request_json(http, "GET", url, source="PubChem PUG REST")
+        except NotFoundError:
+            # PUG REST answers 404 for a name it does not know. "No such
+            # compound" is a valid answer to a lookup, not a malfunction, so it
+            # becomes an empty result with a warning instead of an exception.
+            not_found = True
     finally:
         if owned:
             http.close()
@@ -62,17 +88,23 @@ def compound_lookup(name: str, client: httpx.Client | None = None) -> ToolResult
     records = payload.get("PropertyTable", {}).get("Properties", [])
     normalized = []
     missing: set[str] = set()
+    uncoercible: set[str] = set()
     for item in records:
         for prop in REQUESTED_PROPERTIES:
             if _value(item, prop) is None:
                 missing.add(prop)
+        for prop in NUMERIC_PROPERTIES:
+            raw = _value(item, prop)
+            if raw is not None and _coerce_float(raw) is None:
+                uncoercible.add(prop)
         cid = item.get("CID")
         normalized.append(
             {
                 "cid": cid,
                 "iupac_name": _value(item, "IUPACName"),
                 "molecular_formula": _value(item, "MolecularFormula"),
-                "molecular_weight": _value(item, "MolecularWeight"),
+                "molecular_weight": _coerce_float(_value(item, "MolecularWeight")),
+                "molecular_weight_raw": _value(item, "MolecularWeight"),
                 "smiles": _value(item, "SMILES"),
                 "connectivity_smiles": _value(item, "ConnectivitySMILES"),
                 "inchi": _value(item, "InChI"),
@@ -82,7 +114,12 @@ def compound_lookup(name: str, client: httpx.Client | None = None) -> ToolResult
         )
 
     warnings = []
-    if not normalized:
+    if not_found:
+        warnings.append(
+            f"PubChem has no compound matching the name {request.name!r}. "
+            "Check the spelling, try a synonym, or search by CID or InChIKey."
+        )
+    elif not normalized:
         warnings.append(
             "No compound properties were returned; verify the name, synonym and chemical identity."
         )
@@ -98,6 +135,13 @@ def compound_lookup(name: str, client: httpx.Client | None = None) -> ToolResult
             + ", ".join(sorted(missing))
             + ". PUG REST omits unrecognised property names instead of failing, so this "
             "may mean the property was renamed upstream. Do not treat these as absent data."
+        )
+    if uncoercible:
+        warnings.append(
+            "PubChem returned a non-numeric value for: "
+            + ", ".join(sorted(uncoercible))
+            + ". The parsed field is null and the original string is kept in the "
+            "matching `_raw` field."
         )
     return ToolResult(
         tool="pubchem.compound_lookup",

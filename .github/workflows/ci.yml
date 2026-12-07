@@ -5,7 +5,13 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    # Weekly, so a newly disclosed vulnerability in a dependency surfaces even
+    # when nobody has pushed. Mondays 05:17 UTC; an odd minute avoids the
+    # top-of-hour congestion that delays scheduled runs.
+    - cron: "17 5 * * 1"
 
+# Least privilege by default. No job here needs write access to the repository.
 permissions:
   contents: read
 
@@ -15,6 +21,7 @@ concurrency:
 
 jobs:
   test:
+    name: test (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -23,16 +30,22 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The checkout action leaves a credential in .git/config by default.
+          # Nothing in this job pushes, and a leftover token is reachable by
+          # any later step, including anything a dependency's build script runs.
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python -m pip install -e ".[dev,api,mcp]"
 
       - name: Lint
         run: ruff check .
@@ -44,32 +57,98 @@ jobs:
       # httpx.MockTransport, so CI failures mean our code broke, not that NCBI
       # was slow. Live checks live in the separate smoke job below.
       - name: Test
-        run: pytest -q
+        run: pytest -q --cov --cov-report=term-missing --cov-fail-under=70
 
       - name: Import without optional extras
         run: |
           python -c "import pharmtrace, pharmtrace.docking; print('core imports clean')"
 
-  build:
+      - name: CLI is wired up
+        run: |
+          pharmtrace --help > /dev/null
+          pharmtrace pubchem --help > /dev/null
+          pharmtrace redock --help > /dev/null
+
+  typecheck:
+    name: type check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # The optional extras are installed so the adapters are really checked
+      # rather than skipped as missing imports.
+      - run: python -m pip install --upgrade pip && python -m pip install -e ".[dev,api,mcp]"
+      - run: mypy
+
+  audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip && python -m pip install -e ".[dev,api,mcp]"
+      # Fails the build on a known advisory in anything we install. This is the
+      # check that tells you a transitive dependency went bad without a commit
+      # of your own.
+      - name: pip-audit
+        # --skip-editable because the project itself is installed editable and
+        # is not on PyPI, which --strict would treat as an un-auditable
+        # dependency and fail on. pip-audit still exits non-zero on a real
+        # advisory in anything else, which is the gate that matters.
+        run: pip-audit --skip-editable --progress-spinner=off
+
+  build:
+    name: build and check metadata
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: python -m pip install --upgrade pip build twine
       - run: python -m build
-      - run: python -m twine check dist/*
+      - run: python -m twine check --strict dist/*
+      - name: Install the built wheel in a clean environment
+        # Catches a package that imports fine from the source tree but ships a
+        # broken wheel, which `pip install -e .` never exercises.
+        run: |
+          python -m venv /tmp/fresh
+          /tmp/fresh/bin/pip install --upgrade pip
+          /tmp/fresh/bin/pip install dist/*.whl
+          /tmp/fresh/bin/pharmtrace --help > /dev/null
+          /tmp/fresh/bin/python -c "import pharmtrace; print(pharmtrace.__version__)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          retention-days: 14
 
   smoke:
+    name: live API smoke test
     # Hits live public APIs, so it is allowed to fail without blocking a merge:
     # a red mark here usually means an upstream schema or rate limit changed,
     # which is worth knowing but is not a regression in this repository.
+    #
+    # It never runs on pull_request, so a fork's PR cannot reach the secrets.
     runs-on: ubuntu-latest
     continue-on-error: true
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -77,8 +156,10 @@ jobs:
       - name: Live retrieval smoke test
         env:
           NCBI_EMAIL: ${{ secrets.NCBI_EMAIL }}
+          NCBI_API_KEY: ${{ secrets.NCBI_API_KEY }}
+          PHARMTRACE_USER_AGENT: "PharmTrace-CI (+https://github.com/${{ github.repository }})"
         run: |
-          set -x
+          set -euo pipefail
           pharmtrace pubchem --name aspirin
           pharmtrace uniprot --query 'gene:SOX9 AND organism_id:9606' --limit 2
           pharmtrace pdb --query 'trypsin' --limit 2

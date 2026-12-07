@@ -28,24 +28,63 @@ prediction into a measurement.
 
 ## Install
 
-Python 3.11 or later.
+Python 3.11 or later. The core package depends only on `httpx` and `pydantic`,
+installs in a few seconds, and needs no account, no API key and no
+configuration.
+
+### Just use the retrieval tools
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-python -m pip install -e ".[dev]"
-pytest
+python -m pip install git+https://github.com/TheResearchProfessor/pharmtrace.git
+
+pharmtrace pubchem --name aspirin
 ```
 
-The core package depends only on `httpx` and `pydantic`. Everything heavier is
-an opt-in extra:
+That is the whole setup. If it printed JSON with a `retrieved_at` timestamp,
+you are done.
+
+### Work on the code
+
+```bash
+git clone https://github.com/TheResearchProfessor/pharmtrace.git
+cd pharmtrace
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+pytest                             # ~115 tests, all offline, a few seconds
+ruff check . && mypy               # lint and type check
+```
+
+The test suite never touches the network: every external service is replaced
+with a mock transport. A red run means this code broke, not that NCBI was slow.
+
+### Optional extras
+
+Everything heavier is opt-in, so nothing you do not use can break your install:
 
 | Extra | Adds | Install |
 |---|---|---|
-| `dev` | pytest, ruff, mypy | `pip install -e ".[dev]"` |
+| `dev` | pytest, ruff, mypy, pip-audit | `pip install -e ".[dev]"` |
 | `api` | FastAPI/uvicorn REST adapter | `pip install -e ".[api]"` |
-| `mcp` | MCP server adapter | `pip install -e ".[mcp]"` |
-| `docking` | RDKit, Meeko, spyrmsd | `pip install -e ".[docking]"` |
+| `mcp` | MCP server adapter (SDK 1.x or 2.x) | `pip install -e ".[mcp]"` |
+| `docking` | RDKit, Meeko, spyrmsd, numpy | `pip install -e ".[docking]"` |
+
+### Configuration
+
+All optional. PharmTrace works with none of it set.
+
+| Variable | Effect |
+|---|---|
+| `NCBI_EMAIL` | Identifies you to NCBI E-utilities, as NCBI asks |
+| `NCBI_API_KEY` | Raises the NCBI rate limit from 3 to 10 requests/second |
+| `PHARMTRACE_USER_AGENT` | Overrides the client identification string |
+| `VINA_EXE` | Default path to the AutoDock Vina binary |
+
+Copy `.env.example` to `.env` and fill in what you want; `.env` is git-ignored.
+Nothing is read from `.env` automatically — export the variables, or use your
+own loader. See [`SECURITY.md`](SECURITY.md) for how these values are handled.
 
 Two docking dependencies are **not** pip-installable on every platform and must
 be supplied separately:
@@ -118,7 +157,11 @@ python -m pharmtrace.mcp_server         # MCP
 ```
 
 Both expose the same underlying functions and change none of the science. MCP
-client configuration varies by host.
+client configuration varies by host; the MCP adapter works with SDK 1.x and 2.x.
+
+The REST adapter is read-only, binds to localhost by default under the command
+above, and has no authentication or rate limiting of its own — see
+[`SECURITY.md`](SECURITY.md) before exposing it.
 
 ## Layout
 
@@ -127,7 +170,8 @@ src/pharmtrace/
   clients/       HTTP transport
   tools/         Retrieval tools (PubChem, PubMed, UniProt, RCSB PDB)
   docking/       Redocking validation harness
-  contracts.py   Shared input/output models
+  contracts.py   Shared input/output models and input validation
+  errors.py      Exception types (InputError, UpstreamError, NotFoundError)
   provenance.py  Provenance helpers
   cli.py         Command-line interface
   api.py         FastAPI adapter (optional)
@@ -135,29 +179,90 @@ src/pharmtrace/
 skills/          Portable agent instructions
 docs/            Architecture, tool contracts, validation policy
 tests/           Offline unit tests
+  test_security.py     Input-validation and resource-limit boundaries
+  test_regressions.py  One test per defect found auditing 0.1.0
 ```
 
 ## Verification status
 
 What has actually been run, as of 2026-12-07. "Verified live" means the tool was
 executed against the real endpoint and its output checked against a known
-answer, not that it compiled.
+answer, not that it compiled. This table is deliberately pessimistic: a tool
+whose live behaviour nobody has checked is listed as unchecked.
 
 | Tool | Status | Evidence |
 |---|---|---|
-| `pubchem` | Verified live | baicalein → CID 5281605, C15H10O5, MW 270.24, InChIKey `FXNFHKRTJBSTCS-UHFFFAOYSA-N` |
-| `pubmed` | Verified live | returns PMIDs, DOIs and journal names for a term query |
-| `uniprot` | Verified live | `gene:SOX9` → P48436, `SOX9_HUMAN`, 509 aa, reviewed |
-| `pdb` | **Not verified live** | request shape matches RCSB Search API v2 by inspection; `search.rcsb.org` was unreachable from the sandbox used to build this release. `data.rcsb.org` and `files.rcsb.org` both responded. Treat the first live call as the test. |
-| `redock` | Reference case only | 3PTB → 0.36 Å on the author's machine. Parsing logic is unit-tested; the Vina invocation is not exercised in CI. |
+| `pubchem` | Verified live (0.1.0) | baicalein → CID 5281605, C15H10O5, MW 270.24, InChIKey `FXNFHKRTJBSTCS-UHFFFAOYSA-N` |
+| `pubmed` | Verified live (0.1.0) | returns PMIDs, DOIs and journal names for a term query |
+| `uniprot` | Verified live (0.1.0) | `gene:SOX9` → P48436, `SOX9_HUMAN`, 509 aa, reviewed |
+| `pdb` | **Not verified live** | request shape matches RCSB Search API v2 by inspection. `search.rcsb.org` was unreachable from both sandboxes used to build 0.1.0 and 0.2.0. Treat your first live call as the test. |
+| `redock` | Reference case only | 3PTB → 0.36 Å on the author's machine. Parsing, validation, box placement and Vina argument construction are unit-tested; the Vina binary itself is not exercised in CI. |
 
-One bug was found and fixed in the process, and it is the kind worth naming:
-PubChem retired the `CanonicalSMILES` and `IsomericSMILES` property names, and
-PUG REST answers a request for a retired name with HTTP 200 and the key simply
-absent. The scaffold was therefore returning `null` SMILES for every compound,
-with no error anywhere. The tool now requests the current names and emits a
-warning listing any property that came back empty, so a missing structure can
-never again read as a compound that has none.
+**The 0.2.0 changes are covered by 115 offline tests and have not been
+re-verified against live endpoints**, because the network in the environment
+that produced this release reaches neither NCBI, PubChem, UniProt nor RCSB. The
+retry, size-limit and error-translation paths are tested against mock
+transports, which is the right way to test them, but the first real call to each
+service is still the first real call. Run the smoke job — or the four commands
+under *Retrieval tools* — before relying on it.
+
+### Bugs found by auditing, and worth naming
+
+- **PubChem retired `CanonicalSMILES` and `IsomericSMILES`**, and PUG REST
+  answers a request for a retired name with HTTP 200 and the key simply absent.
+  The 0.1.0 scaffold therefore returned `null` SMILES for every compound with no
+  error anywhere. Fixed in 0.1.0: current names are requested and any property
+  that came back empty is listed in a warning.
+- **A PDB entry ID went straight into a filesystem path.** `--pdb
+  ../../../../tmp/pwned` wrote the downloaded file outside the working
+  directory. Fixed in 0.2.0 with pattern validation and a path-containment
+  check.
+- **Several copies of the same ligand were pooled.** Most multi-chain entries
+  hold one ligand copy per chain; averaging their coordinates centres the search
+  box on solvent between the sites, and the native-pose file then holds two
+  copies' worth of atoms, so the RMSD step fails with a heavy-atom count
+  mismatch that gives no hint of the real cause. Fixed in 0.2.0: one copy is
+  chosen deterministically and the choice is reported in `warnings`.
+- **`MolecularWeight` arrives from PUG REST as a string.** Sorting a result set
+  by mass ordered it lexically, putting 9 g/mol above 180 g/mol. Fixed in 0.2.0.
+- **A rejected PubMed query looked like zero hits.** E-utilities reports a bad
+  field tag inside a 200 response, which 0.1.0 never read, so a typo in a query
+  silently understated the literature. Fixed in 0.2.0.
+- **`mcp>=1.0` resolved to the 2.x SDK**, in which `FastMCP` no longer exists,
+  so `pip install 'pharmtrace[mcp]'` produced an adapter that could not start.
+  Fixed in 0.2.0: both SDK majors work and every optional dependency now has an
+  upper bound.
+- **`PHARMTRACE_USER_AGENT` was documented but never read.** Fixed in 0.2.0.
+
+## Security
+
+See [`SECURITY.md`](SECURITY.md) for the threat model, what is and is not
+defended against, and how to report a vulnerability.
+
+Two points deserve repeating here:
+
+- **The REST adapter does not authenticate or rate-limit.** Every request to it
+  becomes a request to NCBI, UniProt or RCSB from your IP and under your API
+  key. It is for localhost and private networks; put an authenticating reverse
+  proxy in front of anything else.
+- **Queries are disclosures.** A compound name, sequence or target sent to a
+  public database is recorded in that service's logs. For unpublished chemistry
+  or a confidential target, that is a disclosure event, and no setting here
+  changes it.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `InputError: Invalid PDB entry ID` | IDs are four characters, a digit then three alphanumerics (`3PTB`). Extended IDs (`pdb_00003ptb`) also work. |
+| `InputError: AutoDock Vina was not found` | Vina is not a pip package. Install it, then pass `--vina /path/to/vina` or set `VINA_EXE`. |
+| `DockingDependencyError` | `pip install -e ".[docking]"`, and install Open Babel from conda-forge separately. |
+| `UpstreamError: ... was unreachable after 4 attempts` | Network, proxy or DNS. Transient failures are already retried with backoff, so this means it stayed down. |
+| `UpstreamError: ... returned a body that is not valid JSON` | Usually a captive portal or corporate proxy answering with an HTML page. |
+| `ResponseTooLargeError` | A response exceeded 32 MB. Lower `--limit`; if a legitimate response is genuinely larger, raise `clients.http.MAX_RESPONSE_BYTES`. |
+| Warning about several ligand copies | Expected on multi-chain entries. One copy was used; run one control per copy if they differ. |
+| HTTP 429 from NCBI | Set `NCBI_API_KEY` to raise the limit from 3 to 10 requests/second. |
+| `pip install 'pharmtrace[mcp]'` then an import error | Fixed in 0.2.0. Upgrade, or pin `mcp<2`. |
 
 ## Known limits
 

@@ -1,6 +1,6 @@
 import httpx
 
-from pharmtrace.clients.http import make_client
+from pharmtrace.clients.http import make_client, request_json
 from pharmtrace.contracts import SearchInput, ToolResult
 
 BASE = "https://rest.uniprot.org/uniprotkb/search"
@@ -11,12 +11,17 @@ def search(query: str, limit: int = 10, client: httpx.Client | None = None) -> T
     owned = client is None
     http = client or make_client()
     try:
-        response = http.get(
+        payload = request_json(
+            http,
+            "GET",
             BASE,
+            source="UniProt REST API",
             params={"query": request.query, "format": "json", "size": request.limit},
+            # UniProt answers 400 with a message naming the offending field when
+            # the query syntax is wrong, which is worth surfacing verbatim; it
+            # is not a "not found" condition.
+            not_found_statuses=(),
         )
-        response.raise_for_status()
-        payload = response.json()
     finally:
         if owned:
             http.close()

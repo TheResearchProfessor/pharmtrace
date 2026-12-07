@@ -1,7 +1,16 @@
 cff-version: 1.2.0
 message: "Cite the exact PharmTrace release used in your research. A DOI will be added after archival."
-title: "PharmTrace: Universal Scientific Tools and Skills"
+title: "PharmTrace: Traceable, LLM-independent tools for pharmaceutical research"
 type: software
-version: 0.1.0
-date-released: 2026-11-21
+version: 0.2.0
+date-released: 2026-12-07
 license: Apache-2.0
+repository-code: "https://github.com/TheResearchProfessor/pharmtrace"
+authors:
+  - name: "PharmTrace contributors"
+keywords:
+  - drug-discovery
+  - cheminformatics
+  - molecular-docking
+  - reproducible-research
+  - provenance
