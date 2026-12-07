@@ -127,12 +127,25 @@ structure file is not shaped the way the first release assumed.
 
 ### Notes
 
-- **The 0.2.0 changes have not been verified against live endpoints.** The
-  environment that produced this release could not reach PubChem, NCBI, UniProt
-  or RCSB. All 115 tests are offline by design and pass; the retry and
-  size-limit paths are exercised against mock transports. Run the live smoke
-  commands before relying on it.
-- `search.rcsb.org` remains unverified live, as in 0.1.0, for the same reason.
+- **Three of the four retrieval tools are now verified live on 0.2.0** by the CI
+  smoke job: `pubchem`, `pubmed` and `pdb`. `pdb` had never been verified
+  against a live endpoint in 0.1.0 — `search.rcsb.org` was unreachable from that
+  build environment — and it works: `trypsin` returns 2BDI and 1EPT with
+  sensible scores. The `MolecularWeight` coercion and the current PubChem SMILES
+  property names are confirmed against the real API.
+- **`uniprot` times out from GitHub Actions runners**, reproducibly, at the TCP
+  connect stage, while the other three services answer from the same runner. The
+  tool returned correct data from a different network during 0.1.0 verification,
+  so this reads as a network path between GitHub's runners and UniProt rather
+  than a defect here — but which of the plausible causes it is has not been
+  established. The smoke job is therefore expected to be red on `uniprot`; this
+  is documented in the README rather than suppressed.
+- The error-translation path was exercised live by that failure: it surfaced as
+  an `UpstreamError` with a readable message after four attempts, not as an
+  `httpx` traceback.
+- **Not covered by any live run:** the response size ceiling, the redirect cap
+  and `Retry-After` handling. These are tested against mock transports, which is
+  the correct way to test them.
 - The redocking harness still rests on one passing reference case (3PTB,
   0.36 Å). No decoy benchmark, so still no enrichment factor, AUC or
   false-positive rate is claimed.

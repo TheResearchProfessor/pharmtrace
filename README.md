@@ -192,19 +192,40 @@ whose live behaviour nobody has checked is listed as unchecked.
 
 | Tool | Status | Evidence |
 |---|---|---|
-| `pubchem` | Verified live (0.1.0) | baicalein → CID 5281605, C15H10O5, MW 270.24, InChIKey `FXNFHKRTJBSTCS-UHFFFAOYSA-N` |
-| `pubmed` | Verified live (0.1.0) | returns PMIDs, DOIs and journal names for a term query |
-| `uniprot` | Verified live (0.1.0) | `gene:SOX9` → P48436, `SOX9_HUMAN`, 509 aa, reviewed |
-| `pdb` | **Not verified live** | request shape matches RCSB Search API v2 by inspection. `search.rcsb.org` was unreachable from both sandboxes used to build 0.1.0 and 0.2.0. Treat your first live call as the test. |
+| `pubchem` | **Verified live on 0.2.0** | aspirin → CID 2244, C9H8O4, `molecular_weight: 180.16` as a float with `molecular_weight_raw: "180.16"`, both SMILES fields populated, InChIKey `BSYNRYMUTXBXSQ-UHFFFAOYSA-N`, no warnings. CI run of 2026-12-07. |
+| `pubmed` | **Verified live on 0.2.0** | returns PMIDs, DOIs and journal names for a term query. CI run of 2026-12-07. |
+| `pdb` | **Verified live on 0.2.0** | `trypsin` → 2BDI (score 1.0), 1EPT (0.999), with the structure-quality warning attached. This was unverified in 0.1.0 because `search.rcsb.org` was unreachable from that build environment; the request shape was correct. CI run of 2026-12-07. |
+| `uniprot` | Verified live on 0.1.0; **unreachable from GitHub runners** | `gene:SOX9` → P48436, `SOX9_HUMAN`, 509 aa, reviewed, from a non-CI network. From GitHub Actions, `rest.uniprot.org` returns `ConnectTimeout` reproducibly — two runs, eight connection attempts — while the other three services answer from the same runner. See *A note on the UniProt smoke failure* below. |
 | `redock` | Reference case only | 3PTB → 0.36 Å on the author's machine. Parsing, validation, box placement and Vina argument construction are unit-tested; the Vina binary itself is not exercised in CI. |
 
-**The 0.2.0 changes are covered by 115 offline tests and have not been
-re-verified against live endpoints**, because the network in the environment
-that produced this release reaches neither NCBI, PubChem, UniProt nor RCSB. The
-retry, size-limit and error-translation paths are tested against mock
-transports, which is the right way to test them, but the first real call to each
-service is still the first real call. Run the smoke job — or the four commands
-under *Retrieval tools* — before relying on it.
+The 0.2.0 code paths exercised live by the CI smoke job include the numeric
+coercion of `MolecularWeight`, the current PubChem SMILES property names, and
+the error-translation path — the UniProt failure surfaced as a clean
+`UpstreamError` with a readable message after four attempts, rather than an
+`httpx` traceback, which is exactly the designed behaviour.
+
+Not covered by any live run: the response size ceiling, the redirect cap and
+`Retry-After` handling. Those are tested against mock transports, which is the
+correct way to test them, since provoking them against a real service means
+either a hostile server or waiting for an outage.
+
+### A note on the UniProt smoke failure
+
+**The smoke job is expected to be red on `uniprot` and green on the other
+three.** This is documented rather than hidden, because a job that is quietly
+allowed to fail trains everyone to ignore it.
+
+What is known: `rest.uniprot.org` times out at the TCP connect stage from
+GitHub Actions runners, reproducibly, while PubChem, NCBI and RCSB all answer
+from the same runner in the same job. The tool itself returned correct data from
+a different network during the 0.1.0 verification. So this is a network path
+between GitHub's runners and UniProt — plausibly IPv6 egress on the runner, or
+UniProt not answering those IP ranges — and not a defect in this code.
+
+What is *not* known: which of those it is. Diagnosing it would mean adding
+network probes to CI, which has not been done. If you run `pharmtrace uniprot`
+from your own machine and it works, that confirms the reading above. If it does
+not, that is a real bug and worth an issue.
 
 ### Bugs found by auditing, and worth naming
 
@@ -263,6 +284,7 @@ Two points deserve repeating here:
 | Warning about several ligand copies | Expected on multi-chain entries. One copy was used; run one control per copy if they differ. |
 | HTTP 429 from NCBI | Set `NCBI_API_KEY` to raise the limit from 3 to 10 requests/second. |
 | `pip install 'pharmtrace[mcp]'` then an import error | Fixed in 0.2.0. Upgrade, or pin `mcp<2`. |
+| The CI smoke job is red on `uniprot` | Known and expected from GitHub runners — see *A note on the UniProt smoke failure*. The other three services pass. |
 
 ## Known limits
 
