@@ -21,6 +21,8 @@ prediction into a measurement.
 ## What this is not
 
 - Not a validated drug-discovery or clinical decision system.
+- Not medical advice. Nothing it returns is guidance on diagnosing, treating or
+  dosing any person; it is for research use only.
 - Not an affinity predictor. A docking score is not a measured affinity, and
   this codebase will not let you print one as though it were.
 - Not a substitute for a systematic review. PubMed search is discovery, not

@@ -37,7 +37,7 @@ structure file is not shaped the way the first release assumed.
   logged for the operator and a fixed message is returned to the caller.
 - **Added [`SECURITY.md`](SECURITY.md)** with the threat model, what is and is
   not defended against, and private reporting instructions.
-- **Added `pip-audit --strict` to CI**, on every push and weekly on a schedule,
+- **Added `pip-audit` to CI**, on every push and weekly on a schedule,
   plus Dependabot for pip and GitHub Actions.
 - **Added `persist-credentials: false`** to every checkout step, so no GitHub
   token is left in `.git/config` for a later step to reach.

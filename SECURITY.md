@@ -32,7 +32,7 @@ about **inputs you did not author** and **services you do not control**.
 | A `Retry-After` header used to stall the process | Capped at 30 s |
 | Header injection through `PHARMTRACE_USER_AGENT` | Non-printable characters stripped |
 | An upstream error body echoed to an unauthenticated HTTP caller, where it may contain a request URL and therefore an API key | The FastAPI adapter logs the detail and returns a fixed message |
-| A dependency with a published advisory | `pip-audit --strict` runs in CI weekly and on every push |
+| A dependency with a published advisory | `pip-audit` runs in CI weekly and on every push, failing on any published advisory |
 | A leftover GitHub token reachable by a later CI step | `persist-credentials: false` on every checkout |
 
 Each of these has a test in `tests/test_security.py`. A change that loosens one
