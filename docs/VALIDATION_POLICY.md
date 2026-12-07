@@ -27,7 +27,7 @@ A passing test suite alone never makes a scientific module publication-ready.
 
 ## Current label, as of 0.2.0
 
-**Research-use.** Software tests pass — 115 offline tests, 84% coverage, clean
+**Research-use.** Software tests pass — 125 offline tests, 85% coverage, clean
 `ruff`, `mypy` and `pip-audit` — and that is a statement about the software, not
 about the science.
 
@@ -37,14 +37,15 @@ Specifically not claimed:
   reference case (3PTB, 0.36 Å symmetry-corrected RMSD) and one instructive
   failure. There is no decoy set, so no enrichment factor, AUC or
   false-positive rate can be quoted.
-- **`pdb` is not verified live.** `search.rcsb.org` was unreachable from the
-  environments that built 0.1.0 and 0.2.0. The request shape matches the RCSB
-  Search API v2 by inspection only.
-- **The 0.2.0 changes are not verified live.** The environment that produced
-  them reached none of the four services. The retry, size-limit and
-  error-translation paths are tested against mock transports, which is the
-  correct way to test them, but no real response has passed through the new
-  code.
+- **`uniprot` is not verified live on 0.2.0.** It returned correct data from a
+  non-CI network on 0.1.0, but `rest.uniprot.org` times out from GitHub Actions
+  runners, so the CI smoke job has never passed for it. `pubchem`, `pubmed` and
+  `pdb` are verified live on 0.2.0 by that job; see the README's verification
+  table for the evidence.
+- **Some failure paths are tested only against mock transports.** The response
+  size ceiling, the redirect cap and `Retry-After` handling have not been
+  exercised by any live run, which is the correct way to test them, since
+  provoking them against a real service needs a hostile server or an outage.
 
 Moving any tool to **benchmark-validated** requires the evidence named in the
 section above, recorded in the README's verification table with the parameters

@@ -3,6 +3,7 @@ from urllib.parse import quote
 import httpx
 
 from pharmtrace.clients.http import make_client, request_json
+from pharmtrace.clients.ratelimit import MinIntervalLimiter
 from pharmtrace.contracts import NameLookupInput, ToolResult
 from pharmtrace.errors import NotFoundError
 
@@ -44,6 +45,13 @@ LEGACY_ALIASES = {
 NUMERIC_PROPERTIES = ("MolecularWeight",)
 
 
+#: PubChem PUG REST asks for no more than 5 requests a second per user.
+PUBCHEM_INTERVAL_S = 0.21
+
+#: Shared by every PubChem call in this process.
+PUBCHEM_LIMITER = MinIntervalLimiter(PUBCHEM_INTERVAL_S)
+
+
 def _coerce_float(value: object) -> float | None:
     if value is None or isinstance(value, bool):
         return None
@@ -75,6 +83,7 @@ def compound_lookup(name: str, client: httpx.Client | None = None) -> ToolResult
     payload: dict = {}
     try:
         try:
+            PUBCHEM_LIMITER.wait()
             payload = request_json(http, "GET", url, source="PubChem PUG REST")
         except NotFoundError:
             # PUG REST answers 404 for a name it does not know. "No such
