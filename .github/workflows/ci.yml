@@ -129,7 +129,7 @@ jobs:
           /tmp/fresh/bin/pip install dist/*.whl
           /tmp/fresh/bin/pharmtrace --help > /dev/null
           /tmp/fresh/bin/python -c "import pharmtrace; print(pharmtrace.__version__)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
