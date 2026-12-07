@@ -159,8 +159,46 @@ jobs:
           NCBI_API_KEY: ${{ secrets.NCBI_API_KEY }}
           PHARMTRACE_USER_AGENT: "PharmTrace-CI (+https://github.com/${{ github.repository }})"
         run: |
-          set -euo pipefail
-          pharmtrace pubchem --name aspirin
-          pharmtrace uniprot --query 'gene:SOX9 AND organism_id:9606' --limit 2
-          pharmtrace pdb --query 'trypsin' --limit 2
-          pharmtrace pubmed --query 'baicalein' --limit 2
+          # Every tool is attempted even when an earlier one fails, and the
+          # summary names which service was unreachable. `set -e` here aborted
+          # at the first failure, so one UniProt timeout hid whether the other
+          # three worked -- which is the only thing this job exists to tell us.
+          status=0
+          results=()
+
+          check() {
+            local label="$1"; shift
+            echo "::group::$label"
+            if "$@"; then
+              results+=("PASS  $label")
+            else
+              results+=("FAIL  $label")
+              status=1
+            fi
+            echo "::endgroup::"
+          }
+
+          check "pubchem  compound lookup" \
+            pharmtrace pubchem --name aspirin
+          check "uniprot  protein search" \
+            pharmtrace uniprot --query 'gene:SOX9 AND organism_id:9606' --limit 2
+          check "pdb      entry search" \
+            pharmtrace pdb --query 'trypsin' --limit 2
+          check "pubmed   literature search" \
+            pharmtrace pubmed --query 'baicalein' --limit 2
+
+          {
+            echo "## Live endpoint smoke test"
+            echo
+            echo '```'
+            printf '%s\n' "${results[@]}"
+            echo '```'
+            echo
+            echo "A failure here usually means an upstream outage, a rate limit,"
+            echo "or a service that does not answer GitHub runner IP ranges. It"
+            echo "is not by itself a regression in this repository."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          printf '\n===== summary =====\n'
+          printf '%s\n' "${results[@]}"
+          exit "$status"
