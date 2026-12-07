@@ -1,0 +1,34 @@
+name: New tool or data source
+description: Propose a new retrieval tool, data source, or validation case.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        New tools follow the scientific bar in CONTRIBUTING.md. Filling this in
+        covers its first two steps.
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Scientific use case
+      description: What question does this help answer, and for whom?
+    validations:
+      required: true
+  - type: textarea
+    id: io
+    attributes:
+      label: Expected inputs and outputs
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Data source, terms and citation
+      description: The service or dataset, its API usage policy and rate limits, and how it asks to be cited.
+    validations:
+      required: true
+  - type: textarea
+    id: limits
+    attributes:
+      label: What a result would not establish
+      description: Known limitations and interpretation boundaries; these become the tool's warnings.

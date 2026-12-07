@@ -1,0 +1,58 @@
+name: Bug report
+description: A tool returned something wrong, failed, or crashed.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. For anything exploitable, please use the private
+        security form instead (see SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: PharmTrace version
+      description: Output of `python -c "import pharmtrace; print(pharmtrace.__version__)"`
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Python version and OS
+      placeholder: e.g. Python 3.12 on macOS 15
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Exact command or call
+      description: The CLI command or Python call, with the exact query. Remove any API keys.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Include the full traceback, or the `ToolResult` with its `source_url`, `retrieved_at` and `warnings`.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of problem
+      options:
+        - Crash or exception
+        - Wrong or misleading result
+        - Empty result where data exists
+        - Missing or misleading warning
+        - Install or dependency problem
+        - Other
+    validations:
+      required: true
