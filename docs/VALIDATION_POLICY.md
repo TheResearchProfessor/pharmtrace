@@ -27,7 +27,7 @@ A passing test suite alone never makes a scientific module publication-ready.
 
 ## Current label, as of 0.2.0
 
-**Research-use.** Software tests pass — 115 offline tests, 84% coverage, clean
+**Research-use.** Software tests pass — 125 offline tests, 85% coverage, clean
 `ruff`, `mypy` and `pip-audit` — and that is a statement about the software, not
 about the science.
 

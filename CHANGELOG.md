@@ -95,13 +95,22 @@ structure file is not shaped the way the first release assumed.
   bounds on box size and exhaustiveness.
 - **PubMed uses POST for long PMID lists**, above 50 ids, which NCBI recommends
   and which avoids silent truncation by an intermediate proxy.
+- **Client-side pacing for NCBI and PubChem.** PubMed calls are spaced to stay
+  under NCBI's published limit (3 requests/second, or 10 with `NCBI_API_KEY`)
+  and PubChem calls under its 5/second, process-wide and thread-safe. A PubMed
+  search is two requests, so a loop over queries could previously trip NCBI's
+  limit and get the caller's address blocked.
+- **A one-time log warning when `NCBI_EMAIL` is unset**, since NCBI asks for a
+  contact address so it can reach a user before blocking heavy use. It is a log
+  record, not a result warning: it says nothing about the records returned.
 - **An `mcp` version tool**, reporting the PharmTrace version backing the MCP
   tools, for provenance.
 - **MCP tool failures return a structured error object** rather than raising, so
   a model can tell a failed call from an empty result.
-- **93 new tests**, 115 in total, in two new files: `tests/test_security.py`
-  (input-validation and resource-limit boundaries) and
-  `tests/test_regressions.py` (one test per defect above). Coverage is 84%.
+- **103 new tests**, 125 in total, in three new files: `tests/test_security.py`
+  (input-validation and resource-limit boundaries),
+  `tests/test_regressions.py` (one test per defect above) and
+  `tests/test_ratelimit.py` (request pacing). Coverage is 85%.
 - **`mypy` runs in CI** with the optional extras installed, and the source tree
   is clean. It was in the dev dependencies from 0.1.0 but never run.
 - **Stricter lint**: ruff's `S` (bandit), `C4`, `SIM`, `RET`, `PTH` and `A`

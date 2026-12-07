@@ -5,16 +5,24 @@ for the records -- and both count against NCBI's rate limit: three requests a
 second without an API key, ten with one. Supplying ``NCBI_EMAIL`` and
 ``NCBI_API_KEY`` is optional but NCBI asks for the former and will throttle or
 block anonymous heavy use.
+
+Calls are paced client-side to stay under that limit (see
+:mod:`pharmtrace.clients.ratelimit`), and a missing ``NCBI_EMAIL`` is logged once
+per process, because without it NCBI has no way to contact the user before
+blocking an address.
 """
 
 from __future__ import annotations
 
+import logging
 import os
+import threading
 from typing import Any
 
 import httpx
 
 from pharmtrace.clients.http import make_client, request_json
+from pharmtrace.clients.ratelimit import MinIntervalLimiter
 from pharmtrace.contracts import SearchInput, ToolResult
 
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
@@ -23,6 +31,47 @@ EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 #: limit of roughly 200 ids for a GET and recommends POST beyond it; a long
 #: query string can also be silently truncated by an intermediate proxy.
 POST_ID_THRESHOLD = 50
+
+logger = logging.getLogger(__name__)
+
+#: Seconds between E-utilities requests. NCBI allows 3/s without an API key and
+#: 10/s with one; the small margin keeps clock jitter from tipping a burst over.
+NCBI_INTERVAL_NO_KEY_S = 0.34
+NCBI_INTERVAL_WITH_KEY_S = 0.11
+
+
+def _ncbi_interval() -> float:
+    if os.getenv("NCBI_API_KEY"):
+        return NCBI_INTERVAL_WITH_KEY_S
+    return NCBI_INTERVAL_NO_KEY_S
+
+
+#: Shared by every PubMed call in this process.
+NCBI_LIMITER = MinIntervalLimiter(_ncbi_interval)
+
+_email_notice_lock = threading.Lock()
+_email_notice_given = False
+
+
+def _notice_missing_email() -> None:
+    """Log once per process that NCBI_EMAIL is unset.
+
+    A log record rather than a ``ToolResult`` warning: result warnings state what
+    the data does not establish, and a missing contact address says nothing
+    about the records returned.
+    """
+    global _email_notice_given
+    if os.getenv("NCBI_EMAIL"):
+        return
+    with _email_notice_lock:
+        if _email_notice_given:
+            return
+        _email_notice_given = True
+    logger.warning(
+        "NCBI_EMAIL is not set. NCBI asks E-utilities users to supply a contact "
+        "email so it can reach them before blocking heavy use; set NCBI_EMAIL "
+        "(and NCBI_API_KEY for sustained use)."
+    )
 
 
 def _common_params() -> dict[str, Any]:
@@ -51,6 +100,7 @@ def search(query: str, limit: int = 10, client: httpx.Client | None = None) -> T
     http = client or make_client()
     common = _common_params()
     source = "NCBI PubMed E-utilities"
+    _notice_missing_email()
 
     upstream_errors: list[str] = []
     ids: list[str] = []
@@ -58,6 +108,7 @@ def search(query: str, limit: int = 10, client: httpx.Client | None = None) -> T
     total_available: Any = None
 
     try:
+        NCBI_LIMITER.wait()
         search_payload = request_json(
             http,
             "GET",
@@ -91,6 +142,7 @@ def search(query: str, limit: int = 10, client: httpx.Client | None = None) -> T
 
         if ids:
             id_param = ",".join(ids)
+            NCBI_LIMITER.wait()
             if len(ids) > POST_ID_THRESHOLD:
                 summary_payload = request_json(
                     http,

@@ -55,7 +55,7 @@ cd pharmtrace
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
-pytest                             # ~115 tests, all offline, a few seconds
+pytest                             # ~125 tests, all offline, a few seconds
 ruff check . && mypy               # lint and type check
 ```
 
@@ -79,10 +79,14 @@ All optional. PharmTrace works with none of it set.
 
 | Variable | Effect |
 |---|---|
-| `NCBI_EMAIL` | Identifies you to NCBI E-utilities, as NCBI asks |
+| `NCBI_EMAIL` | Identifies you to NCBI E-utilities, as NCBI asks. If unset, PubMed searches log a one-time reminder |
 | `NCBI_API_KEY` | Raises the NCBI rate limit from 3 to 10 requests/second |
 | `PHARMTRACE_USER_AGENT` | Overrides the client identification string |
 | `VINA_EXE` | Default path to the AutoDock Vina binary |
+
+PharmTrace paces its own requests to stay under NCBI's limit (3 a second, or
+10 with `NCBI_API_KEY`) and PubChem's (5 a second). The pacing is per process:
+if you run several in parallel, keeping their total under the limit is up to you.
 
 Copy `.env.example` to `.env` and fill in what you want; `.env` is git-ignored.
 Nothing is read from `.env` automatically — export the variables, or use your
@@ -169,7 +173,7 @@ above, and has no authentication or rate limiting of its own — see
 
 ```text
 src/pharmtrace/
-  clients/       HTTP transport
+  clients/       HTTP transport and request pacing
   tools/         Retrieval tools (PubChem, PubMed, UniProt, RCSB PDB)
   docking/       Redocking validation harness
   contracts.py   Shared input/output models and input validation
