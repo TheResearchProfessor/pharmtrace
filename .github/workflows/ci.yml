@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Format check
+        run: ruff format --check .
+
+      # The suite is deliberately offline: external APIs are mocked with
+      # httpx.MockTransport, so CI failures mean our code broke, not that NCBI
+      # was slow. Live checks live in the separate smoke job below.
+      - name: Test
+        run: pytest -q
+
+      - name: Import without optional extras
+        run: |
+          python -c "import pharmtrace, pharmtrace.docking; print('core imports clean')"
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip build twine
+      - run: python -m build
+      - run: python -m twine check dist/*
+
+  smoke:
+    # Hits live public APIs, so it is allowed to fail without blocking a merge:
+    # a red mark here usually means an upstream schema or rate limit changed,
+    # which is worth knowing but is not a regression in this repository.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip && python -m pip install -e .
+      - name: Live retrieval smoke test
+        env:
+          NCBI_EMAIL: ${{ secrets.NCBI_EMAIL }}
+        run: |
+          set -x
+          pharmtrace pubchem --name aspirin
+          pharmtrace uniprot --query 'gene:SOX9 AND organism_id:9606' --limit 2
+          pharmtrace pdb --query 'trypsin' --limit 2
+          pharmtrace pubmed --query 'baicalein' --limit 2

@@ -1,0 +1,34 @@
+PharmTrace
+Copyright 2026 PharmTrace contributors
+
+This product includes software developed by the PharmTrace contributors,
+licensed under the Apache License, Version 2.0. See LICENSE.
+
+Third-party components
+----------------------
+PharmTrace does not vendor third-party source code. It depends on the packages
+declared in pyproject.toml, each of which remains under its own licence held by
+its own authors. Installing an optional extra brings in dependencies whose
+licences you are responsible for reviewing for your use case. Of note:
+
+- RDKit is BSD-3-Clause.
+- Open Babel is GPL-2.0. It is an optional, separately installed runtime
+  dependency of the docking extra, invoked through its Python bindings and not
+  linked into or redistributed with PharmTrace. If you redistribute a bundle
+  that includes Open Babel, the GPL governs that bundle.
+- AutoDock Vina is Apache-2.0 and is used as an external executable, not
+  redistributed here.
+
+External data services
+----------------------
+PharmTrace queries public services at runtime and redistributes none of their
+data. Their terms govern what you may do with what you retrieve:
+
+- PubChem (NCBI) and PubMed/E-utilities (NCBI) -- observe NCBI usage policies
+  and rate limits; set NCBI_EMAIL and, for sustained use, NCBI_API_KEY.
+- UniProt -- CC-BY-4.0; cite the UniProt Consortium.
+- RCSB PDB -- CC0 for the archive; cite the depositors of every structure used
+  and the primary citation for each entry.
+
+Cite the underlying databases and the primary literature, not this tool, for
+any scientific claim that rests on their content.

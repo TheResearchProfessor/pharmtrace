@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.py[cod]
+.env
+.env.*
+!.env.example
+data/raw/
+data/private/
+outputs/
+*.log
+.DS_Store

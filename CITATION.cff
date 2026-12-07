@@ -1,0 +1,7 @@
+cff-version: 1.2.0
+message: "Cite the exact PharmTrace release used in your research. A DOI will be added after archival."
+title: "PharmTrace: Universal Scientific Tools and Skills"
+type: software
+version: 0.1.0
+date-released: 2026-11-21
+license: Apache-2.0
